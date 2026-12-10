@@ -75,6 +75,7 @@ enum _velocity_up_or_down
     float maxVelocity;
 	int currentChannel;
 	int octaveOffset;
+	int semitoneOffset;
 	MidiKeyMap *keyMap;
     EventHotKeyRef _toggleHotKeyRef;
 	EventHotKeyRef octaveUpHotKeyRef;
@@ -87,6 +88,13 @@ enum _velocity_up_or_down
 	float toggleDelta;
 	NSTimer *velocityHotKeyTimer;
 	OverlayIndicator *_indicator;
+	NSTextField *_octaveLabel;
+	NSButton *_octaveDownButton;
+	NSButton *_octaveUpButton;
+	NSTextField *_semitoneLabel;
+	NSButton *_semitoneDownButton;
+	NSButton *_semitoneUpButton;
+	NSButton *_alwaysOnTopButton;
 //    NSStatusItem * _hotKeysStatusItem;
 }
 
@@ -101,6 +109,9 @@ enum _velocity_up_or_down
 - (IBAction)octaveUp:(id)sender;
 - (IBAction)octaveDown:(id)sender;
 - (IBAction)clearStuckKeys:(id)sender;
+- (IBAction)toggleAlwaysOnTop:(id)sender;
+- (IBAction)semitoneUp:(id)sender;
+- (IBAction)semitoneDown:(id)sender;
 
 @end
 

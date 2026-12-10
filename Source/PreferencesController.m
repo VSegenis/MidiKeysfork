@@ -57,6 +57,8 @@ static PreferencesController *_sharedPrefsController = nil;
     [_prefsWindow setExcludedFromWindowsMenu:YES];
     [_prefsWindow setMenu:nil];
     [_prefsWindow center];
+    // Stay above the keyboard window when it's set to always be on top.
+    [_prefsWindow setLevel:NSModalPanelWindowLevel];
 
     // Add our delegate as an observer for some notifications.
     NSNotificationCenter * center = [NSNotificationCenter defaultCenter];

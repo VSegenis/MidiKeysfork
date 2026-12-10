@@ -435,7 +435,7 @@ static const key_info_t kNoteInOctaveInfo[] = {
 - (void)drawKeyCapForNote:(int)note
 {
     BOOL drawDark = [self drawDark];
-    int offsetNote = note - mOctaveOffset * 12;
+    int offsetNote = note - mOctaveOffset * 12 - _semitoneOffset;
     const key_info_t * _Nonnull info = [self getKeyInfoForMidiNote:note];
     NSRect pathBounds = [[self bezierPathForMidiNote:note] bounds];
     double fontSize = 9.0 * MAX(1.0, _sizing.scale / 1.2);
@@ -620,6 +620,13 @@ static const key_info_t kNoteInOctaveInfo[] = {
 	return YES;
 }
 
+//! Play the clicked key even when MidiKeys isn't the active app, instead of the first
+//! click only activating the app.
+- (BOOL)acceptsFirstMouse:(NSEvent *)event
+{
+	return YES;
+}
+
 - (BOOL)mouseDownCanMoveWindow
 {
 	return NO;
@@ -777,6 +784,12 @@ static const key_info_t kNoteInOctaveInfo[] = {
 - (void)setOctaveOffset:(int)offset
 {
 	mOctaveOffset = offset;
+	[self setNeedsDisplay:YES];
+}
+
+- (void)setSemitoneOffset:(int)offset
+{
+	_semitoneOffset = offset;
 	[self setNeedsDisplay:YES];
 }
 

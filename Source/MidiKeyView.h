@@ -19,6 +19,7 @@
 
 @property (retain, nonnull) NSColor * highlightColour;
 @property int octaveOffset;
+@property (nonatomic) int semitoneOffset; //!< Extra transpose of the computer-keyboard mapping, in semitones.
 @property BOOL showKeycaps;
 @property BOOL showCNotes;
 

@@ -15,6 +15,7 @@
 #define kVelocityPrefKey @"Velocity"
 #define kChannelPrefKey @"Channel"
 #define kOctaveOffsetPrefKey @"OctaveOffset"
+#define kSemitoneOffsetPrefKey @"SemitoneOffset"
 #define kDestinationPrefKey @"DestinationUID"
 #define kSourcePrefKey @"SourceUID"
 #define kIsWindowToggledPrefKey @"IsWindowToggled"

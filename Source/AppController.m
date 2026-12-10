@@ -20,6 +20,8 @@
 
 #define MAX_OCTAVE_OFFSET (4)
 #define MIN_OCTAVE_OFFSET (-4)
+#define MAX_SEMITONE_OFFSET (11)
+#define MIN_SEMITONE_OFFSET (-11)
 
 static void MyNotifyProc(const MIDINotification *message, void *refCon);
 static void MyMidiReadProc(const MIDIPacketList *pktlist, void *refCon, void *connRefCon);
@@ -46,6 +48,9 @@ static void MyMidiReadProc(const MIDIPacketList *pktlist, void *refCon, void *co
 - (void)preferencesDidChange:(NSNotification *)notification;
 
 - (void)setClickThrough:(BOOL)clickThrough;
+
+- (void)setupTitlebarControls;
+- (void)updateOctaveControls;
 
 - (void)toggleMidiControls:(id)sender;
 
@@ -229,6 +234,7 @@ static AppController *s_instance = nil;
 		[NSNumber numberWithFloat:(maxVelocity * 3.0 / 4.0)], kVelocityPrefKey, // 3/4 max velocity
 		[NSNumber numberWithInt:1], kChannelPrefKey,
 		[NSNumber numberWithInt:0], kOctaveOffsetPrefKey,
+		[NSNumber numberWithInt:0], kSemitoneOffsetPrefKey,
 		[NSNumber numberWithFloat:kDefaultWindowTransparency], kWindowTransparencyPrefKey,
 		[NSNumber numberWithInt:0], kHotKeysModifiersPrefKey,
 		[NSNumber numberWithBool:NO], kUseHotKeysPrefKey,
@@ -323,6 +329,8 @@ static AppController *s_instance = nil;
 	
 	octaveOffset = (int)[defaults integerForKey:kOctaveOffsetPrefKey];
 	midiKeys.octaveOffset = octaveOffset;
+	semitoneOffset = MAX(MIN_SEMITONE_OFFSET, MIN(MAX_SEMITONE_OFFSET, (int)[defaults integerForKey:kSemitoneOffsetPrefKey]));
+	midiKeys.semitoneOffset = semitoneOffset;
 	
 	// set up the midi keys window
 	[[midiKeys window] setDelegate:self];
@@ -336,6 +344,7 @@ static AppController *s_instance = nil;
 	    [[midiKeys window] setAlphaValue:windowTransparency];
 	}
 	[self setWindowLevelFromPreferences];
+	[self setupTitlebarControls];
 	
 	// toggled pref
 	BOOL toggledPref = [defaults boolForKey:kIsWindowToggledPrefKey];
@@ -414,8 +423,11 @@ static AppController *s_instance = nil;
 	// We set the keyboard window to the normal window level so that the preferences window can
 	// be ordered in front of it when it's open. If the keyboard window was left floating, then
 	// the prefs window could be obscured by the keyboard.
+	// If "always on top" is on, keep the keyboard floating (at the floating level, which is below
+	// the preferences window) instead.
 	NSWindow *mainWindow = [midiKeys window];
-	[mainWindow setLevel:NSNormalWindowLevel];
+	BOOL alwaysOnTop = [[NSUserDefaults standardUserDefaults] boolForKey:kFloatWindowPrefKey];
+	[mainWindow setLevel:(alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel)];
 }
 
 //! @brief Another application has become the frontmost application.
@@ -589,6 +601,7 @@ static AppController *s_instance = nil;
 		[defaults setInteger:octaveOffset forKey:kOctaveOffsetPrefKey];
 	
 		midiKeys.octaveOffset = octaveOffset;
+		[self updateOctaveControls];
 		
 		if ([defaults boolForKey:SHOW_OCTAVE_SHIFT_OVERLAYS_PREF_KEY])
 		{
@@ -611,6 +624,7 @@ static AppController *s_instance = nil;
 		[defaults setInteger:octaveOffset forKey:kOctaveOffsetPrefKey];
 		
 		midiKeys.octaveOffset = octaveOffset;
+		[self updateOctaveControls];
 		
 		if ([defaults boolForKey:SHOW_OCTAVE_SHIFT_OVERLAYS_PREF_KEY])
 		{
@@ -646,7 +660,15 @@ static AppController *s_instance = nil;
 	// change window preferences
 	makeWindowSolidWhenOnTop = [defaults boolForKey:kSolidOnTopPrefKey];
 	
-	[self setWindowLevelFromPreferences];
+	if ([NSApp isActive])
+	{
+		[[midiKeys window] setLevel:([defaults boolForKey:kFloatWindowPrefKey] ? NSFloatingWindowLevel : NSNormalWindowLevel)];
+	}
+	else
+	{
+		[self setWindowLevelFromPreferences];
+	}
+	[self updateOctaveControls];
 	if (!(makeWindowSolidWhenOnTop && [NSApp isActive]))
 	{
 	    [[midiKeys window] setAlphaValue:[defaults floatForKey:kWindowTransparencyPrefKey]];
@@ -753,6 +775,140 @@ static AppController *s_instance = nil;
 - (IBAction)clearStuckKeys:(id)sender
 {
 	[midiKeys turnAllNotesOff];
+}
+
+//! Builds the octave down/up buttons, octave readout and "On Top" toggle, and puts them in
+//! the window's title bar so they stay visible even when the MIDI controls are collapsed.
+- (NSButton *)titlebarButtonWithTitle:(NSString *)title frame:(NSRect)frame action:(SEL)action toolTip:(NSString *)toolTip
+{
+	NSButton *button = [[NSButton alloc] initWithFrame:frame];
+	button.title = title;
+	button.bezelStyle = NSBezelStyleRecessed;
+	button.controlSize = NSControlSizeSmall;
+	button.font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
+	button.target = self;
+	button.action = action;
+	button.toolTip = toolTip;
+	return button;
+}
+
+- (NSTextField *)titlebarLabelWithFrame:(NSRect)frame
+{
+	NSTextField *label = [[NSTextField alloc] initWithFrame:frame];
+	label.editable = NO;
+	label.selectable = NO;
+	label.bordered = NO;
+	label.drawsBackground = NO;
+	label.alignment = NSTextAlignmentCenter;
+	label.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular];
+	return label;
+}
+
+//! Builds the semitone and octave down/up buttons with their readouts, and the "On Top" toggle,
+//! and puts them in the window's title bar so they stay visible even when the MIDI controls
+//! are collapsed.
+- (void)setupTitlebarControls
+{
+	NSWindow *window = [midiKeys window];
+	if (_octaveLabel || ![window respondsToSelector:@selector(addTitlebarAccessoryViewController:)])
+	{
+		return;
+	}
+
+	NSView *container = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 314, 22)] autorelease];
+
+	// Semitone group: [-] Semi +0 [+]
+	_semitoneDownButton = [self titlebarButtonWithTitle:@"−" frame:NSMakeRect(0, 2, 24, 18)
+		action:@selector(semitoneDown:) toolTip:NSLocalizedString(@"Semitone Down", nil)];
+	[container addSubview:_semitoneDownButton];
+	_semitoneLabel = [self titlebarLabelWithFrame:NSMakeRect(25, 3, 56, 16)];
+	[container addSubview:_semitoneLabel];
+	_semitoneUpButton = [self titlebarButtonWithTitle:@"+" frame:NSMakeRect(82, 2, 24, 18)
+		action:@selector(semitoneUp:) toolTip:NSLocalizedString(@"Semitone Up", nil)];
+	[container addSubview:_semitoneUpButton];
+
+	// Octave group: [◀] Oct +0 [▶]
+	_octaveDownButton = [self titlebarButtonWithTitle:@"◀" frame:NSMakeRect(116, 2, 26, 18)
+		action:@selector(octaveDown:) toolTip:NSLocalizedString(@"Octave Down", nil)];
+	[container addSubview:_octaveDownButton];
+	_octaveLabel = [self titlebarLabelWithFrame:NSMakeRect(143, 3, 48, 16)];
+	[container addSubview:_octaveLabel];
+	_octaveUpButton = [self titlebarButtonWithTitle:@"▶" frame:NSMakeRect(192, 2, 26, 18)
+		action:@selector(octaveUp:) toolTip:NSLocalizedString(@"Octave Up", nil)];
+	[container addSubview:_octaveUpButton];
+
+	_alwaysOnTopButton = [self titlebarButtonWithTitle:NSLocalizedString(@"On Top", nil) frame:NSMakeRect(230, 2, 76, 18)
+		action:@selector(toggleAlwaysOnTop:) toolTip:NSLocalizedString(@"Keep the keyboard above all other windows", nil)];
+	[_alwaysOnTopButton setButtonType:NSButtonTypePushOnPushOff];
+	[container addSubview:_alwaysOnTopButton];
+
+	NSTitlebarAccessoryViewController *accessory = [[[NSTitlebarAccessoryViewController alloc] init] autorelease];
+	accessory.view = container;
+	accessory.layoutAttribute = NSLayoutAttributeRight;
+	[window addTitlebarAccessoryViewController:accessory];
+
+	[self updateOctaveControls];
+}
+
+//! Transpose the computer-keyboard mapping up one semitone.
+- (IBAction)semitoneUp:(id)sender
+{
+	if (semitoneOffset < MAX_SEMITONE_OFFSET)
+	{
+		semitoneOffset++;
+		[[NSUserDefaults standardUserDefaults] setInteger:semitoneOffset forKey:kSemitoneOffsetPrefKey];
+		midiKeys.semitoneOffset = semitoneOffset;
+		[self updateOctaveControls];
+	}
+}
+
+//! Transpose the computer-keyboard mapping down one semitone.
+- (IBAction)semitoneDown:(id)sender
+{
+	if (semitoneOffset > MIN_SEMITONE_OFFSET)
+	{
+		semitoneOffset--;
+		[[NSUserDefaults standardUserDefaults] setInteger:semitoneOffset forKey:kSemitoneOffsetPrefKey];
+		midiKeys.semitoneOffset = semitoneOffset;
+		[self updateOctaveControls];
+	}
+}
+
+//! Refresh the semitone and octave readouts, their button enabled states and the "On Top" toggle state.
+- (void)updateOctaveControls
+{
+	// Middle C (MIDI note 60) is C4, so an offset of 0 means the keyboard starts at C4's octave.
+	_octaveLabel.stringValue = (octaveOffset == 0)
+		? NSLocalizedString(@"Oct 0", nil)
+		: [NSString stringWithFormat:NSLocalizedString(@"Oct %+d", nil), octaveOffset];
+	_octaveDownButton.enabled = octaveOffset > MIN_OCTAVE_OFFSET;
+	_octaveUpButton.enabled = octaveOffset < MAX_OCTAVE_OFFSET;
+	_semitoneLabel.stringValue = (semitoneOffset == 0)
+		? NSLocalizedString(@"Semi 0", nil)
+		: [NSString stringWithFormat:NSLocalizedString(@"Semi %+d", nil), semitoneOffset];
+	_semitoneDownButton.enabled = semitoneOffset > MIN_SEMITONE_OFFSET;
+	_semitoneUpButton.enabled = semitoneOffset < MAX_SEMITONE_OFFSET;
+	_alwaysOnTopButton.state = [[NSUserDefaults standardUserDefaults] boolForKey:kFloatWindowPrefKey]
+		? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+//! Toggles keeping the keyboard window above all other windows, whether or not MidiKeys is
+//! the active app. Shares the "Floating" preference with the preferences window checkbox.
+- (IBAction)toggleAlwaysOnTop:(id)sender
+{
+	NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+	BOOL alwaysOnTop = ![defaults boolForKey:kFloatWindowPrefKey];
+	[defaults setBool:alwaysOnTop forKey:kFloatWindowPrefKey];
+
+	if ([NSApp isActive])
+	{
+		[[midiKeys window] setLevel:(alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel)];
+	}
+	else
+	{
+		[self setWindowLevelFromPreferences];
+	}
+	[self updateOctaveControls];
 }
 
 @end
@@ -1012,7 +1168,7 @@ static AppController *s_instance = nil;
 	else
 	{
 		// look up note number
-		int midiNote = (int)[keyMap midiNoteForHotKeyWithIdentifier:identifier] + octaveOffset * 12;
+		int midiNote = (int)[keyMap midiNoteForHotKeyWithIdentifier:identifier] + octaveOffset * 12 + semitoneOffset;
 		
 		// send the note
 		int channel = currentChannel - 1;
@@ -1041,7 +1197,7 @@ static AppController *s_instance = nil;
 	else
 	{
 		// look up note number
-		int midiNote = [keyMap midiNoteForHotKeyWithIdentifier:identifier] + octaveOffset * 12;
+		int midiNote = [keyMap midiNoteForHotKeyWithIdentifier:identifier] + octaveOffset * 12 + semitoneOffset;
 		
 		// send the note
 		int channel = currentChannel - 1;
@@ -1170,7 +1326,7 @@ static AppController *s_instance = nil;
 		}
 		return;
 	}
-	midiNote += octaveOffset * 12;	// adjust octave
+	midiNote += octaveOffset * 12 + semitoneOffset;	// adjust octave and semitone transpose
 //	NSLog(@"midiNote = %d\n", (int)midiNote);
 	
 	// send the note
